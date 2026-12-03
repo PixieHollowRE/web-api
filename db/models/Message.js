@@ -2,7 +2,7 @@
 
 mongoose = global.mongoose
 
-// written by the shopkeeper npc when a postcard or gift set is sent
+// Written by DistributedFairyShopkeeperNPCAI._writePostOfficeMessage.
 const Message = new mongoose.model('Message', {
   _id: { type: Number }, // a doid, not an ObjectId -- shared with the cluster
   recipient_id: { type: Number }, // Fairy _id the message is waiting for
