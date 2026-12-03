@@ -1,9 +1,4 @@
-/**
- * Trim a fairy name and collapse any inner whitespace.
- *
- * The name pickers build `first + " " + prefix + suffix` and drop the half the
- * player toggled off, so a last-name-only pick arrives as " Bellbreeze".
- */
+// trim a fairy name and collapse inner whitespace
 function normalizeFairyName (name) {
   if (typeof name !== 'string') return name
 

@@ -1,9 +1,4 @@
-// Builds datagrams for the OTP message director.
-//
-// The layout mirrors Panda3D's Datagram/PyDatagram, which is what the rest of
-// the cluster (game-server's AI and uberdogs) speaks. Everything is
-// little-endian, and the message director frames each datagram with a uint16
-// byte-length prefix.
+// builds datagrams for the otp message director
 
 class Datagram {
   constructor() {
@@ -45,8 +40,6 @@ class Datagram {
     return this.addBytes(buffer)
   }
 
-  // Mirrors PyDatagram.addServerHeader: recipient count, recipients, sender,
-  // then the message type.
   addServerHeader(channel, sender, msgType) {
     this.addUint8(1)
     this.addChannel(channel)
@@ -59,8 +52,6 @@ class Datagram {
     return Buffer.concat(this.chunks)
   }
 
-  // The datagram as it goes on the wire, with the message director's uint16
-  // length prefix.
   toBuffer() {
     const body = this.body()
     const header = Buffer.alloc(2)

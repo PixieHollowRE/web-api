@@ -1,37 +1,21 @@
-// Bridge from the API into the OTP cluster.
-//
-// The cluster has no database of its own: APIDatabase.lua pulls object state
-// from us over HTTP when an object is generated. The catch is that fields
-// marked `db` in the dclass are only read at generate time — the state server
-// then keeps them in RAM and only re-broadcasts them when the field is updated
-// through the cluster. So a route that writes Mongo directly leaves the state
-// server holding a stale copy until the object is regenerated (i.e. a relog).
-//
-// This lets those routes poke the state server so its RAM copy, its
-// `broadcast` viewers and its `ownrecv` owner all catch up immediately.
-//
-// - Jessi
 
 const net = require('net')
 
 const Datagram = require('../utils/datagram')
 
-// See game-server/game/otp/ai/AIMsgTypes.py
+// see game-server/game/otp/ai/AIMsgTypes.py
 const STATESERVER_OBJECT_UPDATE_FIELD = 2004
 
-const FIELD_SET_BIO = 485
+const FIELD_SET_BIO        = 485
+const FIELD_SET_GOLD       = 556  // setGold(int32), ownrequired broadcast db ownrecv
+const FIELD_WARDROBE_ITEM  = 404  // wardrobeItem(uint32 avId, InvItemExt)
+const FIELD_WARDROBE_REMOVE = 406 // wardrobeRemove(uint32 avId, uint64 invId)
 
-// Our own channel on the cluster. This must not collide with anything allocated
-// in game-server/config/otp.yml: DATABASE_ID 4003, DistributedDirectory 4619,
-// uberdogs 4677-4756, stateserver control 20100000, clientagent/dbss
-// 1000000000 and up. I picked 4010 but this can be changed
+// our own channel on the cluster
 const WEB_API_CHANNEL = 4010
 
 const RECONNECT_DELAY = 5000
 
-// BioAnswer's fields are int16, but the values reach us straight from client
-// input via parseInt. Clamp anything unrepresentable instead of letting the
-// packer throw. yadda yadda hacked client or whatever.
 function toInt16(value) {
   const number = Number(value)
 
@@ -64,9 +48,6 @@ class MessageDirector {
       console.log(`Connected to the message director at ${this.host}:${this.port}!`)
     })
 
-    // We only ever send, so we never subscribe to a channel and nothing should
-    // be routed back to us. Drain anything that does arrive so the socket
-    // doesn't stall.
     this.socket.on('data', () => {})
 
     this.socket.on('error', (err) => {
@@ -91,6 +72,7 @@ class MessageDirector {
     this.reconnectTimer = setTimeout(() => this.connect(), RECONNECT_DELAY)
   }
 
+  // sends are best effort, a lost one only means the cluster keeps a stale copy until
   send(dg) {
     if (!this.connected) {
       console.warn('Not connected to the message director, dropping datagram.')
@@ -106,7 +88,6 @@ class MessageDirector {
     }
   }
 
-  // Test Datagram based on my own research - if this breaks yell at Jessi :)
   sendUpdateField(doId, fieldId, value) {
     const dg = new Datagram()
 
@@ -133,6 +114,41 @@ class MessageDirector {
     value.addBytes(packed)
 
     return this.sendUpdateField(doId, FIELD_SET_BIO, value.body())
+  }
+
+  sendGold(doId, gold) {
+    const value = new Datagram()
+    value.addInt32(Math.max(0, Math.min(2147483647, Math.trunc(Number(gold) || 0))))
+    return this.sendUpdateField(doId, FIELD_SET_GOLD, value.body())
+  }
+
+  // wardrobeRemove(uint32 avId, uint64 invId), removes the item from the client's inventory panel
+  // doId is the FairyInventoryMgr global object
+  sendWardrobeRemove(inventoryMgrDoId, avId, invId) {
+    const value = new Datagram()
+    value.addUint32(avId)
+    value.addUint64(BigInt(invId))
+    return this.sendUpdateField(inventoryMgrDoId, FIELD_WARDROBE_REMOVE, value.body())
+  }
+
+  sendWardrobeAdd(inventoryMgrDoId, avId, item) {
+    const value = new Datagram()
+    value.addUint32(avId)
+
+    // invItemExt fields (order must match fairy.dc struct InvItemExt)
+    value.addUint64(BigInt(item.inv_id))
+    value.addInt32(item.item_id)
+    value.addInt16(item.slot ?? -1)
+    value.addUint32(item.giftedById ?? 0)
+    value.addString(item.giftedByName ?? '')
+    value.addUint32(item.createdById ?? 0)
+    value.addString(item.createdByName ?? '')
+    value.addInt8(item.quality ?? 0)
+    value.addInt16(item.color1 ?? 0)
+    value.addInt16(item.color2 ?? 0)
+    value.addInt8(item.howAcquired ?? 14)  // 14 = gifted
+
+    return this.sendUpdateField(inventoryMgrDoId, FIELD_WARDROBE_ITEM, value.body())
   }
 }
 

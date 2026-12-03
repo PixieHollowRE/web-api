@@ -5,8 +5,11 @@
   "main": "app.js",
   "scripts": {
     "lint": "eslint ./ --fix",
-    "start": "pm2 start app.js && pm2 start xml.js",
-    "stop": "pm2 stop all"
+    "start": "pm2 startOrReload ecosystem.config.js --update-env",
+    "restart": "pm2 startOrReload ecosystem.config.js --update-env",
+    "status": "pm2 status",
+    "stop": "pm2 stop ecosystem.config.js",
+    "reset": "pm2 delete all && pm2 start ecosystem.config.js && pm2 save"
   },
   "author": "",
   "license": "MIT",
@@ -24,8 +27,12 @@
     "express-xml-bodyparser": "^0.4.1",
     "fast-xml-parser": "^5.6.0",
     "globals": "^17.5.0",
+    "imapflow": "^2.0.6",
+    "mailparser": "^3.9.28",
     "mongoose": "^9.4.1",
-    "pm2": "^6.0.14",
+    "nodemailer": "^10.0.10",
+    "pm2": "^7.0.4",
+    "ws": "^8.22.0",
     "xmlbuilder2": "^4.0.3"
   },
   "devDependencies": {

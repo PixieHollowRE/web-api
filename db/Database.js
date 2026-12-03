@@ -7,16 +7,33 @@ const createXML = require('../utils/xml')
 
 const Account = require('./models/Account')
 const Fairy = require('./models/Fairy')
-const RedeemableCode = require('./models/RedeemableCode')
+const { allocateAddress } = require('../utils/addresses')
 const Message = require('./models/Message')
+const RenderJob = require('./models/RenderJob')
 
 const bcrypt = require('bcrypt')
+
+const crypto = require('crypto')
 
 const axios = require('axios').default
 
 const { normalizeFairyName } = require('../utils/name')
+const { dnameFlags } = require('../utils/dname')
+const { makeLimiter } = require('../utils/rateLimit')
+const { pickleFromAvatar } = require('../utils/pickle')
+const { housePickle } = require('../utils/housePickle')
+const { memberDaysFor } = require('../utils/memberDays')
+const { chatPlusAllowed } = require('../utils/accountAge')
 
 const saltRounds = 12
+
+const loginFailures = makeLimiter(10, 15 * 60 * 1000)
+
+const RENDER_CLAIM_TIMEOUT_MS = 2 * 60 * 1000
+
+const RENDER_MAX_ATTEMPTS = 3
+
+const RENDER_RETRY_FAILED_MS = Number(process.env.RENDER_RETRY_FAILED_MS || 6 * 60 * 60 * 1000)
 
 const userAgent = 'Sunrise Games - Pixie Hollow API'
 
@@ -48,19 +65,33 @@ const STARTER_FURNITURE = {
   ]
 }
 
+// how long to wait before trying mongod again after a failed connection.
+const RECONNECT_DELAY = 5000
+
 class Database {
   constructor() {
-    this.connect()
+    this.connectWithRetry()
+  }
+
+  async connectWithRetry() {
+    try {
+      await this.connect()
+    } catch (err) {
+      console.error(`MongoDB is not reachable (${err.message}); retrying in ${RECONNECT_DELAY / 1000}s.`)
+      setTimeout(() => this.connectWithRetry(), RECONNECT_DELAY)
+    }
   }
 
   async connect() {
-    await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/PixieHollow')
+    await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/PixieHollow', {
+      serverSelectionTimeoutMS: 5000
+    })
 
     console.log('Connected to MongoDB!')
 
     this.db = mongoose.connection
 
-    // Create id sequence
+    // create id sequence
     const doIdSequence = await this.db.collection('globals').findOne({ _id: 'doid' })
     if (!doIdSequence) {
       console.log('Creating doid sequence...')
@@ -165,9 +196,14 @@ class Database {
     const accountId = await this.getAccountIdFromUser(username)
 
     let errorCode = '' // LOGIN_FAILED or BANNED
+    let memberDays = -1
+    let dname = { dname_submitted: false, dname_approved: false }
 
     if (validCredentials) {
       await db.createSession(req, username, accountId, false)
+      const account = await Account.findOne({ username })
+      memberDays = await memberDaysFor(account)
+      dname = await dnameFlags(account)
     } else {
       errorCode = 'LOGIN_FAILED'
     }
@@ -181,10 +217,13 @@ class Database {
           '@code': errorCode
         },
         account: {
-          '@account_id': accountId
+          '@account_id': accountId,
+          '#': {
+            member_days: memberDays
+          }
         },
-        dname_submitted: true,
-        dname_approved: true
+        dname_submitted: dname.dname_submitted,
+        dname_approved: dname.dname_approved
       }
     }))
   }
@@ -198,14 +237,38 @@ class Database {
     ses.logged = true
     ses.userId = accountId
 
-    if (!justRegistered) {
-      const fairy = await this.retrieveFairy(accountId)
-      ses.fairyId = fairy._id
+    if (!justRegistered && accountId) {
+      const account = await this.retrieveAccountFromIdentifier(accountId)
+      const storedFairyId = Array.isArray(account?.playerId)
+        ? account.playerId[0]
+        : account?.playerId
+      const selectedFairyId = Number(storedFairyId)
+      let fairy = Number.isSafeInteger(selectedFairyId) && selectedFairyId > 0
+        ? await Fairy.findOne({
+          _id: selectedFairyId,
+          $or: [{ accountId }, { ownerAccount: username }]
+        })
+        : null
+
+      if (!fairy) {
+        fairy = await this.retrieveFairy(accountId)
+      }
+
+      if (fairy) {
+        ses.fairyId = fairy._id
+      }
     }
+
+    await new Promise((resolve, reject) =>
+      ses.save(err => (err ? reject(err) : resolve()))
+    )
   }
 
   async isUsernameAvailable(username) {
-    const account = await Account.exists({ username })
+    // a D-Name is public, so it must never double as someone's login
+    const account = await Account.exists({
+      $or: [{ username }, { dnameLower: username }, { dnamePendingLower: username }, { dnameLegacyName: username }]
+    })
 
     if (account) {
       return false
@@ -234,7 +297,7 @@ class Database {
     return false
   }
 
-  // No accountId fallback, so it stays unambiguous. Use it for writes.
+  // no accountId fallback, so it stays unambiguous. Use it for writes.
   async retrieveFairyById(id) {
     const fairy = await Fairy.findById(id)
 
@@ -245,8 +308,17 @@ class Database {
     return false
   }
 
+  async isAddressTaken(address) {
+    return Boolean(await Fairy.exists({ address }))
+  }
+
+  // pixie Pages are addressed by street address, so this is how one is found.
+  async retrieveFairyByAddress(address) {
+    return await Fairy.findOne({ address: String(address || ''), deleted: { $ne: true } })
+  }
+
   async retrieveFairyByOwnerAccount(owner) {
-    const fairy = await Fairy.findOne({ ownerAccount: owner })
+    const fairy = await Fairy.findOne({ ownerAccount: owner, deleted: { $ne: true } }).sort({ created: 1 })
 
     if (fairy) {
       return fairy
@@ -255,15 +327,28 @@ class Database {
     return false
   }
 
-  // For callers that must not silently act on an arbitrary fairy.
   async retrieveFairiesByOwnerAccount(owner) {
-    return await Fairy.find({ ownerAccount: owner })
+    return await Fairy.find({ ownerAccount: owner, deleted: { $ne: true } }).sort({ created: 1 })
   }
 
-  // Projected on purpose: a 300-friend login would pull 300 whole fairies.
+  // discord bot helpers -------------------------------------------------------
+
+  async getFairyByDiscordId(discordId) {
+    const account = await Account.findOne({ discordId })
+    if (!account) return null
+    return Fairy.findOne({ accountId: account._id })
+  }
+
+  async getFairyByName(name) {
+    // names in Mongo may be stored as entered; do a case-insensitive search
+    return Fairy.findOne({ name: { $regex: new RegExp(`^${name}$`, 'i') } })
+  }
+
+  // projected on purpose: a 300-friend login would pull 300 whole fairies.
+  // fairy ids only, account ids go through the web service so they land on the chosen fairy
   async retrieveFairySummaries(identifiers) {
     return await Fairy.find(
-      { $or: [{ _id: { $in: identifiers } }, { accountId: { $in: identifiers } }] },
+      { _id: { $in: identifiers } },
       { _id: 1, accountId: 1, name: 1, ownerAccount: 1 }
     )
   }
@@ -276,7 +361,7 @@ class Database {
       return false
     }
 
-    // Matched on _id or accountId, so both branches hit an index.
+    // matched on _id or accountId, so both branches hit an index.
     const earned = {
       $filter: {
         input: { $ifNull: ['$badgeData.badges', []] },
@@ -422,7 +507,17 @@ class Database {
         'User-Agent': userAgent
       }
     })
-    return request.data
+    const accData = request.data
+
+    if (accData && typeof accData === 'object') {
+      const account = await Account.findOne({ username })
+      if (!chatPlusAllowed(account)) {
+        accData.SpeedChatPlus = 0
+        accData.OpenChat = 0
+      }
+    }
+
+    return accData
   }
 
   async checkLogin(username, password) {
@@ -452,39 +547,51 @@ class Database {
     return await Account.findOne({ $or: [{ playerId: fairyId }] })
   }
 
+  isLoginLocked(username) {
+    return !loginFailures.hasRoom(String(username || '').toLowerCase().trim())
+  }
+
   async verifyCredentials(username, password) {
-    let account = await this.retrieveAccountFromUser(username)
+    if (!username || !password) return false
+    const uname = username.toLowerCase().trim()
+    if (this.isLoginLocked(uname)) return false
+    let account = await this.retrieveAccountFromUser(uname)
 
-    if (!account) {
-      // Check if it's in the Sunrise Games database.
-      const res = await this.checkLogin(username, password)
-      const errorCode = res.data.errorCode
+    if (account && account.deleted) {
+      loginFailures.record(uname)
+      return false
+    }
 
-      if (errorCode === 0) {
-        // Create a brand new account
-        account = await this.createAccount(username, password)
-      } else {
-        return false
+    if (account && account.password) {
+      try {
+        const match = bcrypt.compareSync(password, account.password)
+        if (match) return true
+      } catch (e) {
+        console.error('[verifyCredentials] bcrypt error:', e)
       }
     }
 
-    const match = bcrypt.compareSync(password, account.password)
-
-    if (!match) {
-      // Check if it's in the Sunrise Games database.
-      const res = await this.checkLogin(username, password)
-      const errorCode = res.data.errorCode
+    // fallback: check Sunrise Games API if local match failed or account brand new
+    try {
+      const res = await this.checkLogin(uname, password)
+      const errorCode = res?.data?.errorCode
 
       if (errorCode === 0) {
-        // The Sunrise Games password changed; rehash ours to match.
-        account.password = bcrypt.hashSync(password, saltRounds)
-        await account.save()
-      } else {
-        return false
+        if (!account) {
+          account = await this.createAccount(uname, password)
+        } else {
+          // the Sunrise Games password changed; rehash ours to match.
+          account.password = bcrypt.hashSync(password, saltRounds)
+          await account.save()
+        }
+        return true
       }
+    } catch (err) {
+      console.warn('[verifyCredentials] Sunrise Games API login check failed/unreachable:', err.message)
     }
 
-    return match
+    loginFailures.record(uname)
+    return false
   }
 
   async createFairy(accountId, fairyData) {
@@ -551,11 +658,12 @@ class Database {
 
     const account = await this.retrieveAccountFromIdentifier(accountId)
 
-    // Store our fairy.
+    // store our fairy.
     const fairy = new Fairy({
       _id: await this.getNextDoId(),
       ownerAccount: await this.getUserNameFromAccountId(accountId),
       accountId,
+      address: await allocateAddress(taken => this.isAddressTaken(taken)),
       name: normalizeFairyName(fairyData.name[0]),
       talent: parseInt(fairyData.talent[0]),
       gender: parseInt(fairyData.gender[0]),
@@ -578,7 +686,7 @@ class Database {
 
     const saved = await fairy.save()
 
-    // Save the information into the account.
+    // save the information into the account.
     account.playerId = fairy._id
     await account.save()
 
@@ -587,11 +695,11 @@ class Database {
 
   async createAccount(username, password) {
     if (!await this.isUsernameAvailable(username)) {
-      // Sanity check
+      // sanity check
       return false
     }
 
-    // Store the account object.
+    // store the account object.
     const account = new Account({
       _id: await this.getNextDoId(),
       username,
@@ -601,7 +709,7 @@ class Database {
     return await account.save()
   }
 
-  // Post Office messages (postcards/gift sets waiting in a fairy's home).
+  // post Office messages (postcards/gift sets waiting in a fairy's home).
   async getMessagesForFairy(fairyId, type) {
     return await Message.find({ recipient_id: fairyId, type }).sort({ created: 1 })
   }
@@ -610,32 +718,139 @@ class Database {
     return await Message.deleteOne({ _id: messageId })
   }
 
-  async getRedeemableCode(code) {
-    return await RedeemableCode.findOne({ $and: [{ codeName: code }, { expirationDate: { $gt: new Date() } }] })
+
+  // avatar renders
+
+  renderHash(pickle, mode, scale) {
+    return crypto.createHash('sha1')
+      .update(`${pickle}|${mode}|${scale}`)
+      .digest('hex')
   }
 
-  async checkCodeRedeemedByUser(username, code) {
-    const account = await this.retrieveAccountFromUser(username)
+  async renderSubject(fairy, mode) {
+    if (mode !== 'home' && mode !== 'homefull') {
+      return pickleFromAvatar(fairy.avatar, fairy.gender)
+    }
 
-    if (account) {
-      if (account.codesRedeemed === undefined) {
-        account.codesRedeemed = {}
-        await account.save()
+    const account = fairy.ownerAccount
+      ? await this.retrieveAccountFromUser(fairy.ownerAccount)
+      : null
+
+    return housePickle(fairy, Number(account && account.membershipTier) >= 1)
+  }
+
+  async enqueueRender(fairyId, mode = 'bust', scale = 0, { requeueIfDone = false, warm = false, fairy = null } = {}) {
+    fairy = fairy || await this.retrieveFairyById(fairyId)
+
+    if (!fairy) {
+      throw new Error(`no fairy ${fairyId}`)
+    }
+
+    const pickle = await this.renderSubject(fairy, mode)
+    const hash = this.renderHash(pickle, mode, scale)
+
+    const existing = await RenderJob.findOne({
+      hash,
+      status: { $in: ['queued', 'rendering', 'done', 'failed'] }
+    }).sort({ requestedAt: -1 })
+
+    if (existing) {
+      // somebody is now actually waiting on a job that was only a pre-render.
+      if (!warm && existing.warm && existing.status === 'queued') {
+        existing.warm = false
+        await existing.save()
       }
 
-      return account.codesRedeemed.includes(code)
+      if (existing.status === 'failed') {
+        const retryable = this.isRenderGivenUp(existing) &&
+          Date.now() - new Date(existing.finishedAt || existing.requestedAt).getTime() >= RENDER_RETRY_FAILED_MS
+
+        if (!retryable) return existing
+
+        existing.status = 'queued'
+        existing.attempts = 0
+        existing.error = ''
+        existing.claimedAt = null
+        existing.finishedAt = null
+        existing.warm = warm
+
+        return existing.save()
+      }
+
+      if (existing.status !== 'done' || !requeueIfDone) {
+        return existing
+      }
+
+      existing.status = 'queued'
+      existing.attempts = 0
+      existing.error = ''
+      existing.claimedAt = null
+      existing.finishedAt = null
+      existing.warm = warm
+
+      return existing.save()
     }
 
-    return false
+    return RenderJob.create({ fairyId, pickle, mode, scale, hash, warm })
   }
 
-  async setCodeAsRedeemedByUser(username, code) {
-    const account = await this.retrieveAccountFromUser(username)
+  // true once a job has failed as many times as it is allowed to.
+  isRenderGivenUp(job) {
+    return Boolean(job) && job.status === 'failed' && job.attempts >= RENDER_MAX_ATTEMPTS
+  }
 
-    if (account) {
-      account.codesRedeemed.push(code)
-      await account.save()
-    }
+  async claimNextRender() {
+    const stale = new Date(Date.now() - RENDER_CLAIM_TIMEOUT_MS)
+
+    return RenderJob.findOneAndUpdate(
+      {
+        attempts: { $lt: RENDER_MAX_ATTEMPTS },
+        $or: [
+          { status: 'queued' },
+          { status: 'failed' },
+          { status: 'rendering', claimedAt: { $lt: stale } }
+        ]
+      },
+      {
+        $set: { status: 'rendering', claimedAt: new Date() },
+        $inc: { attempts: 1 }
+      },
+      // real requests before pre-renders (warm false sorts ahead of true), oldest first.
+      { sort: { warm: 1, requestedAt: 1 }, new: true }
+    )
+  }
+
+  async finishRender(id, { error = '' } = {}) {
+    return RenderJob.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          status: error ? 'failed' : 'done',
+          error,
+          finishedAt: new Date()
+        }
+      },
+      { new: true }
+    )
+  }
+
+  async pruneRenderJobs(before) {
+    const result = await RenderJob.deleteMany({
+      status: { $in: ['done', 'failed'] },
+      $or: [{ finishedAt: { $lt: before } }, { finishedAt: null, requestedAt: { $lt: before } }]
+    })
+
+    return result.deletedCount || 0
+  }
+
+  async renderQueueDepth() {
+    const [queued, rendering, failed] = await Promise.all([
+      RenderJob.countDocuments({ status: 'queued' }),
+      RenderJob.countDocuments({ status: 'rendering' }),
+      RenderJob.countDocuments({ status: 'failed' })
+    ])
+
+    return { queued, rendering, failed }
   }
 }
 

@@ -25,18 +25,31 @@ global.app = express()
 
 global.app.set('trust proxy', 1)
 
-// for parsing application/x-www-form-urlencoded
+// for parsing application/x-www-form-urlencoded and application/json
 global.app.use(express.urlencoded({ extended: true }))
+global.app.use(express.json())
 
 global.app.use(cors())
 global.app.use(xmlparser())
 
 /* global sess: writeable */
 
-// Setup sessions and include our web routes.
+async function mongooseClient () {
+  while (mongoose.connection.readyState !== 1) {
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  return mongoose.connection.getClient()
+}
+
+const sessionStore = MongoStore.create({
+  clientPromise: mongooseClient(),
+  ttl: 60 * 60 * 24
+})
+
+// setup sessions and include our web routes.
 sess = {
   secret: process.env.SESSION_SECRET || 'PixieHollow_secret',
-  store: MongoStore.create({ mongoUrl: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/PixieHollow', ttl: 60 * 60 * 24 }),
+  store: sessionStore,
   resave: false,
   saveUninitialized: true,
 
@@ -51,3 +64,19 @@ sess = {
 global.app.use(session(sess))
 
 require('./services/WebService')
+
+// monthly diamond allowance scheduler
+const MembershipType = require('./services/MembershipType')
+MembershipType.start()
+
+// deleted accounts are removed for good after their grace period
+const AccountPurge = require('./services/AccountPurge')
+AccountPurge.start()
+
+// registration waitlist: sends the day's invites while it is switched on
+const Waitlist = require('./services/Waitlist')
+Waitlist.start()
+
+// inbound e-mail -> support tickets
+const MailIngest = require('./services/MailIngest')
+MailIngest.start()
