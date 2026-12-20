@@ -656,6 +656,23 @@ class Database {
     return String(response.data).trim() !== '0'
   }
 
+  async submitSunriseDName(username, dname) {
+    const data = new URLSearchParams()
+
+    data.append('username', username)
+    data.append('dname', dname)
+    data.append('secretKey', process.env.API_TOKEN)
+
+    const response = await axios.post('https://sunrise.games/api/internal/SubmitDName.php', data, {
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': userAgent
+      }
+    })
+
+    return String(response.data).trim() !== '0'
+  }
+
   async createAccount(username, password, email, firstName, lastName, bdayYear, bypassMainRegister, fromRegister) {
     if (!await this.isUsernameAvailable(username, fromRegister)) {
       // Sanity check

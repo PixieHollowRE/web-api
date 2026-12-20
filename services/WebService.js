@@ -680,10 +680,15 @@ app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
 
   if (ses && ses.logged && ses.userId && ses.username) {
     const account = await db.retrieveAccountFromIdentifier(ses.userId)
+    const dname = (req.body.dname || req.body.dName || '').trim()
     const email = (req.body.email || '').trim()
     const password = req.body.password || req.body.newPassword || ''
 
-    if (account && email && password) {
+    if (account && dname) {
+      success = process.env.LOCALHOST_INSTANCE !== 'true'
+        ? await db.submitSunriseDName(account.username, dname)
+        : true
+    } else if (account && email && password) {
       const valid = await db.verifyCredentials(account.username, password)
       if (valid && process.env.LOCALHOST_INSTANCE !== 'true') {
         const accData = await db.retrieveAccountData(account.username)
