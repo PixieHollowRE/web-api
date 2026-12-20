@@ -692,23 +692,32 @@ app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
       success = process.env.LOCALHOST_INSTANCE !== 'true'
         ? await db.submitSunriseDName(account.username, dname)
         : true
-    } else if (account && email && password) {
-      const valid = await db.verifyCredentials(account.username, password)
-      if (valid && process.env.LOCALHOST_INSTANCE !== 'true') {
-        const accData = await db.retrieveAccountData(account.username)
-        if (accData.exists === false || Number(accData.dislId) === 0) {
-          success = await db.registerSunriseAccount(
-            account.username,
-            password,
-            email,
-            req.body.firstName || 'Fairy',
-            req.body.lastName || 'Fairy',
-            req.body.bdayYear || ''
-          )
-        } else if (!accData.Email) {
-          success = await db.updateSunriseEmail(account.username, email)
+    } else if (account && email) {
+      if (process.env.LOCALHOST_INSTANCE !== 'true') {
+        if (password) {
+          const valid = await db.verifyCredentials(account.username, password)
+          if (valid) {
+            const accData = await db.retrieveAccountData(account.username)
+            if (accData.exists === false || Number(accData.dislId) === 0) {
+              success = await db.registerSunriseAccount(
+                account.username,
+                password,
+                email,
+                req.body.firstName || 'Fairy',
+                req.body.lastName || 'Fairy',
+                req.body.bdayYear || ''
+              )
+            } else if (!accData.Email) {
+              success = await db.updateSunriseEmail(account.username, email)
+            }
+          }
+        } else {
+          const accData = await db.retrieveAccountData(account.username)
+          if (accData && accData.exists !== false && Number(accData.dislId) !== 0 && !accData.Email) {
+            success = await db.updateSunriseEmail(account.username, email)
+          }
         }
-      } else if (valid) {
+      } else {
         success = true
       }
     }
