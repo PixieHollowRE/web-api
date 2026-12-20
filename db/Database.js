@@ -19,6 +19,7 @@ const { normalizeFairyName } = require('../utils/name')
 const saltRounds = 12
 
 const userAgent = 'Sunrise Games - Pixie Hollow API'
+const endpointUrl = (process.env.ENDPOINT_URL || 'https://sunrise.games').replace(/\/$/, '')
 
 const STARTER_FURNITURE = {
   1: [ // animal talent starter furniture
@@ -439,7 +440,7 @@ class Database {
     data.append('username', username)
     data.append('secretKey', process.env.API_TOKEN)
 
-    const request = await axios.post('https://sunrise.games/api/internal/Account.php', data, {
+    const request = await axios.post(`${endpointUrl}/api/internal/Account.php`, data, {
       headers: {
         'Accept-Encoding': 'application/json',
         'User-Agent': userAgent
@@ -455,7 +456,7 @@ class Database {
     data.append('password', password)
     data.append('serverType', 'Pixie Hollow')
 
-    return await axios.post('https://sunrise.games/api/login/alt/', data, {
+    return await axios.post(`${endpointUrl}/api/login/alt/`, data, {
       headers: {
         'Accept-Encoding': 'application/json',
         'User-Agent': userAgent
@@ -629,7 +630,7 @@ class Database {
     data.append('bdayYear', bdayYear)
     data.append('secretKey', process.env.API_TOKEN)
 
-    const response = await axios.post('https://sunrise.games/api/internal/Register.php', data, {
+    const response = await axios.post(`${endpointUrl}/api/internal/Register.php`, data, {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'User-Agent': userAgent
@@ -646,7 +647,7 @@ class Database {
     data.append('email', email)
     data.append('secretKey', process.env.API_TOKEN)
 
-    const response = await axios.post('https://sunrise.games/api/internal/UpdateEmail.php', data, {
+    const response = await axios.post(`${endpointUrl}/api/internal/UpdateEmail.php`, data, {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'User-Agent': userAgent
@@ -663,7 +664,7 @@ class Database {
     data.append('dname', dname)
     data.append('secretKey', process.env.API_TOKEN)
 
-    const response = await axios.post('https://sunrise.games/api/internal/SubmitDName.php', data, {
+    const response = await axios.post(`${endpointUrl}/api/internal/SubmitDName.php`, data, {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'User-Agent': userAgent

@@ -140,15 +140,17 @@ async function handleWhoAmIRequest (req, res) {
     accountId = ses.userId
     userName = ses.username
 
-    const accData = await db.retrieveAccountData(userName)
-    speedChatPrompt = `${Boolean(!accData.SpeedChatPlus)}`
-    firstName = accData.FirstName || ''
-    age = Number(accData.Age) || 0
-    isChild = age < 13
-    access = Number(accData.Member) === 1 ? 'full' : 'basic'
-    dname = accData.dname || ''
-    dnameApproved = Number(accData.dnameApproved) === 1
-    dnameSubmitted = Boolean(dname) && Number(accData.dnameApproved) !== 2
+    if (process.env.LOCALHOST_INSTANCE !== 'true') {
+      const accData = await db.retrieveAccountData(userName)
+      speedChatPrompt = `${Boolean(!accData.SpeedChatPlus)}`
+      firstName = accData.FirstName || ''
+      age = Number(accData.Age) || 0
+      isChild = age < 13
+      access = Number(accData.Member) === 1 ? 'full' : 'basic'
+      dname = accData.dname || ''
+      dnameApproved = Number(accData.dnameApproved) === 1
+      dnameSubmitted = Boolean(dname) && Number(accData.dnameApproved) !== 2
+    }
   }
 
   res.setHeader('content-type', 'text/xml')
@@ -625,7 +627,9 @@ app.post('/dxd/flashAPI/lookupAccount', async (req, res) => {
     const account = await db.retrieveAccountFromIdentifier(userId)
 
     if (account) {
-      const accData = await db.retrieveAccountData(account.username)
+      const accData = process.env.LOCALHOST_INSTANCE !== 'true'
+        ? await db.retrieveAccountData(account.username)
+        : {}
 
       responseData.results = {
         acceptedTOU: true,
