@@ -211,7 +211,34 @@ app.post('/dxd/flashAPI/login', async (req, res) => {
 })
 
 app.post('/dxd/flashAPI/checkUsernameAvailability', async (req, res) => {
-  const username = req.body.username.toLowerCase()
+  const rawUsername = req.body?.username
+  if (typeof rawUsername !== 'string' || !rawUsername.trim()) {
+    res.setHeader('content-type', 'text/xml')
+    res.status(400).send(createXML({
+      response: {
+        success: false,
+        errors: {
+          error: 'USERNAME_MISSING'
+        }
+      }
+    }))
+    return
+  }
+
+  if (rawUsername !== rawUsername.trim()) {
+    res.setHeader('content-type', 'text/xml')
+    res.status(400).send(createXML({
+      response: {
+        success: false,
+        errors: {
+          error: 'USERNAME_CANT_BEGIN_END_SPACE'
+        }
+      }
+    }))
+    return
+  }
+
+  const username = rawUsername.toLowerCase()
   const status = await db.isUsernameAvailable(username, true)
 
   const responseData = {
