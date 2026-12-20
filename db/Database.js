@@ -165,9 +165,17 @@ class Database {
     const accountId = await this.getAccountIdFromUser(username)
 
     let errorCode = '' // LOGIN_FAILED or BANNED
+    let dnameSubmitted = true
+    let dnameApproved = true
 
     if (validCredentials) {
       await db.createSession(req, username, accountId, false)
+
+      if (process.env.LOCALHOST_INSTANCE !== 'true') {
+        const accData = await this.retrieveAccountData(username)
+        dnameApproved = Number(accData.dnameApproved) === 1
+        dnameSubmitted = Boolean(accData.dname) && Number(accData.dnameApproved) !== 2
+      }
     } else {
       errorCode = 'LOGIN_FAILED'
     }
@@ -183,8 +191,8 @@ class Database {
         account: {
           '@account_id': accountId
         },
-        dname_submitted: true,
-        dname_approved: true
+        dname_submitted: dnameSubmitted,
+        dname_approved: dnameApproved
       }
     }))
   }

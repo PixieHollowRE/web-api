@@ -82,6 +82,8 @@ async function generateToken (username) {
 
   const data = {
     playToken: username,
+    dname: accData.dname || '',
+    dnameApproved: Number(accData.dnameApproved) || 0,
     SpeedChatPlus: false, // accData.SpeedChatPlus,
     OpenChat: false, // accData.OpenChat,
     Member: accData.Member,
@@ -119,6 +121,13 @@ async function handleWhoAmIRequest (req, res) {
   let status = 'not_logged_in'
   let accountId = -1
   let userName = ''
+  let firstName = ''
+  let age = 0
+  let isChild = true
+  let access = 'basic'
+  let dname = ''
+  let dnameSubmitted = true
+  let dnameApproved = true
   let speedChatPrompt = 'false'
 
   if (ses.success || req.query.isFirst === undefined) {
@@ -133,6 +142,13 @@ async function handleWhoAmIRequest (req, res) {
 
     const accData = await db.retrieveAccountData(userName)
     speedChatPrompt = `${Boolean(!accData.SpeedChatPlus)}`
+    firstName = accData.FirstName || ''
+    age = Number(accData.Age) || 0
+    isChild = age < 13
+    access = Number(accData.Member) === 1 ? 'full' : 'basic'
+    dname = accData.dname || ''
+    dnameApproved = Number(accData.dnameApproved) === 1
+    dnameSubmitted = Boolean(dname) && Number(accData.dnameApproved) !== 2
   }
 
   res.setHeader('content-type', 'text/xml')
@@ -144,15 +160,15 @@ async function handleWhoAmIRequest (req, res) {
       account: {
         '@account_id': accountId,
         '#': {
-          first_name: '',
-          dname: userName,
-          age: 0,
-          isChild: true,
-          access: 'basic',
+          first_name: firstName,
+          dname: dname,
+          age: age,
+          isChild: isChild,
+          access: access,
           touAccepted: true,
           speed_chat_prompt: speedChatPrompt,
-          dname_submitted: true,
-          dname_approved: true
+          dname_submitted: dnameSubmitted,
+          dname_approved: dnameApproved
         }
       },
       userTestAccessAllowed: false,
