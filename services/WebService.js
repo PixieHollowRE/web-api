@@ -609,11 +609,10 @@ app.post('/dxd/flashAPI/lookupAccount', async (req, res) => {
     const account = await db.retrieveAccountFromIdentifier(userId)
 
     if (account) {
-      responseData.acceptedTOU = true
-
       const accData = await db.retrieveAccountData(account.username)
 
       responseData.results = {
+        acceptedTOU: true,
         firstName: accData.FirstName ?? '',
         lastName: accData.LastName ?? '',
         email: accData.Email ?? '',
@@ -643,6 +642,58 @@ app.post('/dxd/flashAPI/lookupAccount', async (req, res) => {
   res.setHeader('content-type', 'text/xml')
   res.send(createXML({
     response: responseData
+  }))
+})
+
+app.post('/dxd/flashAPI/verifyAccountCredentials', async (req, res) => {
+  const username = (req.body.username || req.session?.username || '').toLowerCase()
+  const password = req.body.password || ''
+  const success = username && password ? await db.verifyCredentials(username, password) : false
+
+  res.setHeader('content-type', 'text/xml')
+  res.send(createXML({
+    response: {
+      success
+    }
+  }))
+})
+
+app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
+  const ses = req.session
+  let success = false
+
+  if (ses && ses.logged && ses.userId && ses.username) {
+    const account = await db.retrieveAccountFromIdentifier(ses.userId)
+    const email = (req.body.email || '').trim()
+    const password = req.body.password || req.body.newPassword || ''
+
+    if (account && email && password) {
+      const valid = await db.verifyCredentials(account.username, password)
+      if (valid && process.env.LOCALHOST_INSTANCE !== 'true') {
+        const accData = await db.retrieveAccountData(account.username)
+        if (accData.exists === false || Number(accData.dislId) === 0) {
+          success = await db.registerSunriseAccount(
+            account.username,
+            password,
+            email,
+            req.body.firstName || 'Fairy',
+            req.body.lastName || 'Fairy',
+            req.body.bdayYear || ''
+          )
+        } else if (!accData.Email) {
+          success = await db.updateSunriseEmail(account.username, email)
+        }
+      } else if (valid) {
+        success = true
+      }
+    }
+  }
+
+  res.setHeader('content-type', 'text/xml')
+  res.send(createXML({
+    response: {
+      success
+    }
   }))
 })
 

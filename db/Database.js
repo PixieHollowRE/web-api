@@ -470,37 +470,45 @@ class Database {
   async verifyCredentials(username, password) {
     let account = await this.retrieveAccountFromUser(username)
 
+    if (process.env.LOCALHOST_INSTANCE !== 'true') {
+      // Check if it's in the Sunrise Games database.
+      const accData = await this.retrieveAccountData(username)
+
+      if (accData && accData.exists !== false && Number(accData.dislId) !== 0) {
+        const res = await this.checkLogin(username, password)
+        if (res.data.errorCode !== 0) {
+          return false
+        }
+
+        if (!account) {
+          // Create a brand new account
+          // Email, first name, last name and year of birth are unused here as we already have a Sunrise Games account.
+          account = await this.createAccount(username, password, 'default@sunrise.games', 'Fairy', 'Fairy', '', true, false)
+          return Boolean(account)
+        }
+
+        if (!bcrypt.compareSync(password, account.password)) {
+          // The Sunrise Games password changed; rehash ours to match.
+          account.password = bcrypt.hashSync(password, saltRounds)
+          await account.save()
+        }
+
+        return true
+      }
+
+      if (!account || !bcrypt.compareSync(password, account.password)) {
+        return false
+      }
+
+      await this.registerSunriseAccount(username, password, '', 'Fairy', 'Fairy', '')
+      return true
+    }
+
     if (!account) {
-      // Check if it's in the Sunrise Games database.
-      const res = await this.checkLogin(username, password)
-      const errorCode = res.data.errorCode
-
-      if (errorCode === 0) {
-        // Create a brand new account
-        // Email, first name, last name and year of birth are unused here as we already have a Sunrise Games account.
-        account = await this.createAccount(username, password, 'default@sunrise.games', 'Fairy', 'Fairy', '', true, false)
-      } else {
-        return false
-      }
+      return false
     }
 
-    const match = bcrypt.compareSync(password, account.password)
-
-    if (!match) {
-      // Check if it's in the Sunrise Games database.
-      const res = await this.checkLogin(username, password)
-      const errorCode = res.data.errorCode
-
-      if (errorCode === 0) {
-        // The Sunrise Games password changed; rehash ours to match.
-        account.password = bcrypt.hashSync(password, saltRounds)
-        await account.save()
-      } else {
-        return false
-      }
-    }
-
-    return match
+    return bcrypt.compareSync(password, account.password)
   }
 
   async createFairy(accountId, fairyData) {
@@ -601,6 +609,45 @@ class Database {
     return saved._id
   }
 
+  async registerSunriseAccount(username, password, email, firstName, lastName, bdayYear) {
+    // Put this account in the main Sunrise Games database.
+    const data = new URLSearchParams()
+
+    data.append('username', username)
+    data.append('email', email)
+    data.append('password', password)
+    data.append('firstName', firstName)
+    data.append('lastName', lastName)
+    data.append('bdayYear', bdayYear)
+    data.append('secretKey', process.env.API_TOKEN)
+
+    const response = await axios.post('https://sunrise.games/api/internal/Register.php', data, {
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': userAgent
+      }
+    })
+
+    return String(response.data).trim() !== '0'
+  }
+
+  async updateSunriseEmail(username, email) {
+    const data = new URLSearchParams()
+
+    data.append('username', username)
+    data.append('email', email)
+    data.append('secretKey', process.env.API_TOKEN)
+
+    const response = await axios.post('https://sunrise.games/api/internal/UpdateEmail.php', data, {
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': userAgent
+      }
+    })
+
+    return String(response.data).trim() !== '0'
+  }
+
   async createAccount(username, password, email, firstName, lastName, bdayYear, bypassMainRegister, fromRegister) {
     if (!await this.isUsernameAvailable(username, fromRegister)) {
       // Sanity check
@@ -608,25 +655,7 @@ class Database {
     }
 
     if (!bypassMainRegister && process.env.LOCALHOST_INSTANCE !== 'true') {
-      // Put this account in the main Sunrise Games database as well.
-      const data = new URLSearchParams()
-
-      data.append('username', username)
-      data.append('email', email)
-      data.append('password', password)
-      data.append('firstName', firstName)
-      data.append('lastName', lastName)
-      data.append('bdayYear', bdayYear)
-      data.append('secretKey', process.env.API_TOKEN)
-
-      const response = await axios.post('https://sunrise.games/api/internal/Register.php', data, {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': userAgent
-        }
-      })
-
-      if (String(response.data).trim() === '0') {
+      if (!await this.registerSunriseAccount(username, password, email, firstName, lastName, bdayYear)) {
         // Failed to register.
         return false
       }
