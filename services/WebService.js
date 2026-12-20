@@ -82,8 +82,8 @@ async function generateToken (username) {
 
   const data = {
     playToken: username,
-    SpeedChatPlus: accData.SpeedChatPlus,
-    OpenChat: accData.OpenChat,
+    SpeedChatPlus: false, // accData.SpeedChatPlus,
+    OpenChat: false, // accData.OpenChat,
     Member: accData.Member,
     Timestamp: Math.floor(new Date().getTime() / 1000) + 10 * 60,
     dislId: accData.dislId,
