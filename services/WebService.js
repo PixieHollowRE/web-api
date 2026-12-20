@@ -725,7 +725,9 @@ app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
       } else {
         success = true
       }
-    } else if (account && email) {
+    }
+
+    if (account && email) {
       if (process.env.LOCALHOST_INSTANCE !== 'true') {
         if (password) {
           const valid = await db.verifyCredentials(account.username, password)
@@ -739,15 +741,15 @@ app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
                 req.body.firstName || 'Fairy',
                 req.body.lastName || 'Fairy',
                 req.body.bdayYear || ''
-              )
+              ) || success
             } else if (!accData.Email) {
-              success = await db.updateSunriseEmail(account.username, email)
+              success = await db.updateSunriseEmail(account.username, email) || success
             }
           }
         } else {
           const accData = await db.retrieveAccountData(account.username)
           if (accData && accData.exists !== false && Number(accData.dislId) !== 0 && !accData.Email) {
-            success = await db.updateSunriseEmail(account.username, email)
+            success = await db.updateSunriseEmail(account.username, email) || success
           }
         }
       } else {
