@@ -756,10 +756,33 @@ app.get('/dxd/flashAPI/getTermsOfUseText', async (req, res) => {
   }))
 })
 
-app.post('/fairies/api/SubmitDNameRequest', (req, res) => {
+app.post('/fairies/api/SubmitDNameRequest', async (req, res) => {
+  const ses = req.session
+  const dname = (req.body.dname || '').trim()
+  let success = false
+  let errorCode = ''
+
+  if (!ses || !ses.logged || !ses.userId) {
+    errorCode = 'USER_NOT_LOGGED_IN'
+  } else if (!dname) {
+    errorCode = 'ERROR_MISSING_PARMS'
+  } else if (process.env.LOCALHOST_INSTANCE !== 'true') {
+    const account = await db.retrieveAccountFromIdentifier(ses.userId)
+    success = account ? await db.submitSunriseDName(account.username, dname) : false
+    if (!success) {
+      errorCode = 'BAD_DNAME'
+    }
+  } else {
+    success = true
+  }
+
+  res.setHeader('content-type', 'text/xml')
   res.send(createXML({
     SubmitDNameRequestResponse: {
-      success: true
+      success,
+      error: {
+        '@code': errorCode
+      }
     }
   }))
 })
