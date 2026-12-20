@@ -671,7 +671,8 @@ class Database {
       }
     })
 
-    return String(response.data).trim() !== '0'
+    const code = String(response.data).trim()
+    return { success: code === '1', code }
   }
 
   async createAccount(username, password, email, firstName, lastName, bdayYear, bypassMainRegister, fromRegister) {

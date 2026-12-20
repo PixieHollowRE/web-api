@@ -689,9 +689,15 @@ app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
     const password = req.body.password || req.body.newPassword || ''
 
     if (account && dname) {
-      success = process.env.LOCALHOST_INSTANCE !== 'true'
-        ? await db.submitSunriseDName(account.username, dname)
-        : true
+      if (process.env.LOCALHOST_INSTANCE !== 'true') {
+        const result = await db.submitSunriseDName(account.username, dname)
+        success = result.success
+        if (!success) {
+          console.warn(`DName rejected for ${account.username} (${dname}): ${result.code}`)
+        }
+      } else {
+        success = true
+      }
     } else if (account && email) {
       if (process.env.LOCALHOST_INSTANCE !== 'true') {
         if (password) {
@@ -777,8 +783,14 @@ app.post('/fairies/api/SubmitDNameRequest', async (req, res) => {
     errorCode = 'ERROR_MISSING_PARMS'
   } else if (process.env.LOCALHOST_INSTANCE !== 'true') {
     const account = await db.retrieveAccountFromIdentifier(ses.userId)
-    success = account ? await db.submitSunriseDName(account.username, dname) : false
-    if (!success) {
+    if (account) {
+      const result = await db.submitSunriseDName(account.username, dname)
+      success = result.success
+      if (!success) {
+        console.warn(`DName rejected for ${account.username} (${dname}): ${result.code}`)
+        errorCode = ['USER_FLOW_ERROR', 'DNAME_TAKEN'].includes(result.code) ? result.code : 'BAD_DNAME'
+      }
+    } else {
       errorCode = 'BAD_DNAME'
     }
   } else {
