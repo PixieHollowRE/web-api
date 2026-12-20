@@ -509,7 +509,11 @@ class Database {
         return false
       }
 
-      await this.registerSunriseAccount(username, password, '', 'Fairy', 'Fairy', '')
+      const registered = await this.registerSunriseAccount(username, password, '', 'Fairy', 'Fairy', '')
+      if (!registered) {
+        console.warn(`Failed to register Sunrise account for ${username}`)
+        return false
+      }
       return true
     }
 
