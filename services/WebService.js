@@ -830,7 +830,15 @@ app.post('/fairies/api/FairiesProfileRequest', async (req, res) => {
 
   // LimitedProfile reads the account name from here for fairies we can't see.
   if (fairyData) {
-    responseData.user_name = fairyData.ownerAccount || await db.getUserNameFromAccountId(fairyData.accountId)
+    const ownerUsername = fairyData.ownerAccount || await db.getUserNameFromAccountId(fairyData.accountId)
+    if (process.env.LOCALHOST_INSTANCE !== 'true') {
+      const accData = ownerUsername ? await db.retrieveAccountData(ownerUsername) : null
+      responseData.user_name = (accData && Number(accData.dnameApproved) === 1 && accData.dname)
+        ? accData.dname
+        : `Guest${fairyData.accountId}`
+    } else {
+      responseData.user_name = ownerUsername
+    }
   }
 
   responseData.fairies = []
