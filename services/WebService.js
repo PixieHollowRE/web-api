@@ -194,14 +194,7 @@ app.post('/dxd/flashAPI/login', async (req, res) => {
 
 app.post('/dxd/flashAPI/checkUsernameAvailability', async (req, res) => {
   const username = req.body.username.toLowerCase()
-  let status
-
-  if (process.env.LOCALHOST_INSTANCE === 'true') {
-    status = await db.isUsernameAvailable(username)
-  } else {
-    // TODO: register against the Sunrise database and re-enable in-game signup
-    status = false
-  }
+  const status = await db.isUsernameAvailable(username, true)
 
   const responseData = {
     success: status
@@ -233,11 +226,20 @@ app.post('/dxd/flashAPI/checkUsernameAvailability', async (req, res) => {
 
 app.post('/dxd/flashAPI/createAccount', async (req, res) => {
   const username = req.body.username.toLowerCase()
-  const status = await db.createAccount(username, req.body.password)
+  const status = await db.createAccount(
+    username,
+    req.body.password,
+    req.body.email,
+    req.body.firstName,
+    req.body.lastName,
+    req.body.bdayYear,
+    false,
+    true
+  )
   const accountId = status ? await db.getAccountIdFromUser(username) : -1
 
   // TODO: redirect instead when they are already signed in?
-  if (!req.session.logged) {
+  if (status && !req.session.logged) {
     await db.createSession(req, username, accountId, true)
   }
 

@@ -204,14 +204,29 @@ class Database {
     }
   }
 
-  async isUsernameAvailable(username) {
+  async isUsernameAvailable(username, fromRegister) {
     const account = await Account.exists({ username })
 
     if (account) {
       return false
     }
 
+    if (fromRegister && process.env.LOCALHOST_INSTANCE !== 'true') {
+      // Check the Sunrise Games database as well.
+      return await this.checkUsernameAvailability(username)
+    }
+
     return true
+  }
+
+  async checkUsernameAvailability(username) {
+    const response = await axios.get('https://toontastic.sunrise.games/api/checkUsernameAvailability', {
+      params: {
+        username,
+        siteCode: 'US.EN.PIX'
+      }
+    })
+    return String(response.data).trim() === '1'
   }
 
   async doesFairyExist(identifier) {
@@ -462,7 +477,8 @@ class Database {
 
       if (errorCode === 0) {
         // Create a brand new account
-        account = await this.createAccount(username, password)
+        // Email, first name, last name and year of birth are unused here as we already have a Sunrise Games account.
+        account = await this.createAccount(username, password, 'default@sunrise.games', 'Fairy', 'Fairy', '', true, false)
       } else {
         return false
       }
@@ -585,10 +601,35 @@ class Database {
     return saved._id
   }
 
-  async createAccount(username, password) {
-    if (!await this.isUsernameAvailable(username)) {
+  async createAccount(username, password, email, firstName, lastName, bdayYear, bypassMainRegister, fromRegister) {
+    if (!await this.isUsernameAvailable(username, fromRegister)) {
       // Sanity check
       return false
+    }
+
+    if (!bypassMainRegister && process.env.LOCALHOST_INSTANCE !== 'true') {
+      // Put this account in the main Sunrise Games database as well.
+      const data = new URLSearchParams()
+
+      data.append('username', username)
+      data.append('email', email)
+      data.append('password', password)
+      data.append('firstName', firstName)
+      data.append('lastName', lastName)
+      data.append('bdayYear', bdayYear)
+      data.append('secretKey', process.env.API_TOKEN)
+
+      const response = await axios.post('https://sunrise.games/api/internal/Register.php', data, {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': userAgent
+        }
+      })
+
+      if (String(response.data).trim() === '0') {
+        // Failed to register.
+        return false
+      }
     }
 
     // Store the account object.
