@@ -225,7 +225,8 @@ class Database {
           '@code': errorCode
         },
         account: {
-          '@account_id': accountId
+          '@account_id': accountId,
+          touAccepted: true
         },
         dname_submitted: dnameSubmitted,
         dname_approved: dnameApproved

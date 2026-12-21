@@ -753,6 +753,7 @@ app.post('/dxd/flashAPI/lookupAccount', async (req, res) => {
         firstName: accData.FirstName ?? '',
         lastName: accData.LastName ?? '',
         email: accData.Email ?? '',
+        parentEmail: accData.Email ?? '',
         username: account.username,
         displayName: dnameApprovedCode === 1 ? dname : '',
         pendingDname: dnameApprovedCode === 0 ? dname : '',
