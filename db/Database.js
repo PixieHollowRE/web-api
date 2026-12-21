@@ -84,6 +84,20 @@ class Database {
     return ret.seq
   }
 
+  async isAccountBanned(username) {
+    if (!username) {
+      return false
+    }
+
+    if (process.env.STANDALONE !== 'true') {
+      const accData = await this.retrieveAccountData(username)
+      return Boolean(accData) && (Number(accData.Banned) === 1 || Number(accData.Terminated) === 1)
+    }
+
+    const account = await this.retrieveAccountFromUser(username)
+    return Boolean(account) && (Number(account.banned) === 1 || Number(account.terminated) === 1)
+  }
+
   async handleFlashLogin(req, res) {
     let username = req.body.username
     let password = req.body.password
@@ -116,9 +130,21 @@ class Database {
       accountId = await this.getAccountIdFromUser(username)
     }
 
+    const accountBanned = await this.isAccountBanned(username)
+
     const responseData = {
-      success: validCredentials,
+      success: validCredentials && !accountBanned,
       error: ''
+    }
+
+    if (accountBanned) {
+      responseData.error = {
+        '@code': 'BANNED'
+      }
+
+      return res.send(createXML({
+        result: responseData
+      }))
     }
 
     if (!validCredentials) {
@@ -162,14 +188,18 @@ class Database {
       username = username.toLowerCase()
     }
 
-    const validCredentials = await this.verifyCredentials(username, password)
+    let validCredentials = await this.verifyCredentials(username, password)
     const accountId = await this.getAccountIdFromUser(username)
+    const accountBanned = await this.isAccountBanned(username)
 
     let errorCode = '' // LOGIN_FAILED or BANNED
     let dnameSubmitted = true
     let dnameApproved = true
 
-    if (validCredentials) {
+    if (accountBanned) {
+      errorCode = 'BANNED'
+      validCredentials = false
+    } else if (validCredentials) {
       await db.createSession(req, username, accountId, false)
 
       if (process.env.STANDALONE !== 'true') {
