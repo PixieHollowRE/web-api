@@ -22,7 +22,7 @@ const Fairy = new mongoose.model('Fairy', {
   optionsBitmask: { type: Number, default: 0 },
   gold: { type: Number, default: 0 },
   goldTradedToday: { type: Number, default: 0 },
-  lastGoldTradeAt: { type: Date, default: null }, 
+  lastGoldTradeAt: { type: Date, default: null },
   pouch: { type: Array },
   // giveaway_ids this fairy has already collected from a meadow
   giveawaysCollected: { type: Array, default: [] },

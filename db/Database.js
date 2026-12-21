@@ -172,10 +172,14 @@ class Database {
     if (validCredentials) {
       await db.createSession(req, username, accountId, false)
 
-      if (process.env.LOCALHOST_INSTANCE !== 'true') {
+      if (process.env.STANDALONE !== 'true') {
         const accData = await this.retrieveAccountData(username)
         dnameApproved = Number(accData.dnameApproved) === 1
         dnameSubmitted = Boolean(accData.dname) && Number(accData.dnameApproved) !== 2
+      } else {
+        const account = await this.retrieveAccountFromUser(username)
+        dnameApproved = account ? Number(account.dnameApproved) === 1 : false
+        dnameSubmitted = Boolean(account && account.dname) && Number(account.dnameApproved) !== 2
       }
     } else {
       errorCode = 'LOGIN_FAILED'
@@ -220,7 +224,7 @@ class Database {
       return false
     }
 
-    if (fromRegister && process.env.LOCALHOST_INSTANCE !== 'true') {
+    if (fromRegister && process.env.STANDALONE !== 'true') {
       // Check the Sunrise Games database as well.
       return await this.checkUsernameAvailability(username)
     }
@@ -449,6 +453,24 @@ class Database {
     return request.data
   }
 
+  async retrieveAccountsData(usernames) {
+    if (!usernames.length) {
+      return {}
+    }
+
+    const data = new URLSearchParams()
+    data.append('usernames', JSON.stringify(usernames))
+    data.append('secretKey', process.env.API_TOKEN)
+
+    const request = await axios.post(`${endpointUrl}/api/internal/Accounts.php`, data, {
+      headers: {
+        'Accept-Encoding': 'application/json',
+        'User-Agent': userAgent
+      }
+    })
+    return request.data || {}
+  }
+
   async checkLogin(username, password) {
     const data = new URLSearchParams()
 
@@ -479,7 +501,7 @@ class Database {
   async verifyCredentials(username, password) {
     let account = await this.retrieveAccountFromUser(username)
 
-    if (process.env.LOCALHOST_INSTANCE !== 'true') {
+    if (process.env.STANDALONE !== 'true') {
       // Check if it's in the Sunrise Games database.
       const accData = await this.retrieveAccountData(username)
 
@@ -679,13 +701,45 @@ class Database {
     return { success: code === '1', code }
   }
 
+  async submitDName(username, dname) {
+    if (process.env.STANDALONE !== 'true') {
+      return this.submitSunriseDName(username, dname)
+    }
+    const account = await this.retrieveAccountFromUser(username)
+    if (!account) {
+      return { success: false, code: 'USER_NOT_FOUND' }
+    }
+    if (account.dname && Number(account.dnameApproved) !== 2) {
+      return { success: false, code: 'USER_FLOW_ERROR' }
+    }
+    const trimmed = String(dname || '').trim()
+    if (trimmed.length < 4 || trimmed.length > 16 || !/^[A-Za-z0-9 _\-.]+$/.test(trimmed)) {
+      return { success: false, code: 'BAD_DNAME' }
+    }
+    if (trimmed.toLowerCase().includes(String(account.username || '').toLowerCase())) {
+      return { success: false, code: 'BAD_DNAME' }
+    }
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const taken = await Account.findOne({
+      _id: { $ne: account._id },
+      dname: { $regex: `^${escaped}$`, $options: 'i' }
+    })
+    if (taken) {
+      return { success: false, code: 'DNAME_TAKEN' }
+    }
+    account.dname = trimmed
+    account.dnameApproved = 1
+    await account.save()
+    return { success: true, code: '1' }
+  }
+
   async createAccount(username, password, email, firstName, lastName, bdayYear, bypassMainRegister, fromRegister) {
     if (!await this.isUsernameAvailable(username, fromRegister)) {
       // Sanity check
       return false
     }
 
-    if (!bypassMainRegister && process.env.LOCALHOST_INSTANCE !== 'true') {
+    if (!bypassMainRegister && process.env.STANDALONE !== 'true') {
       if (!await this.registerSunriseAccount(username, password, email, firstName, lastName, bdayYear)) {
         // Failed to register.
         return false

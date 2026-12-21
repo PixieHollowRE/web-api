@@ -140,7 +140,7 @@ async function handleWhoAmIRequest (req, res) {
     accountId = ses.userId
     userName = ses.username
 
-    if (process.env.LOCALHOST_INSTANCE !== 'true') {
+    if (process.env.STANDALONE !== 'true') {
       const accData = await db.retrieveAccountData(userName)
       speedChatPrompt = `${Boolean(!accData.SpeedChatPlus)}`
       firstName = accData.FirstName || ''
@@ -150,6 +150,11 @@ async function handleWhoAmIRequest (req, res) {
       dname = accData.dname || ''
       dnameApproved = Number(accData.dnameApproved) === 1
       dnameSubmitted = Boolean(dname) && Number(accData.dnameApproved) !== 2
+    } else {
+      const account = await db.retrieveAccountFromIdentifier(accountId)
+      dname = (account && account.dname) || ''
+      dnameApproved = account ? Number(account.dnameApproved) === 1 : false
+      dnameSubmitted = Boolean(dname) && Number(account.dnameApproved) !== 2
     }
   }
 
@@ -340,7 +345,7 @@ app.post('/fairies/api/GenerateTokenRequest', async (req, res) => {
   }
 
   if (ses.username) {
-    responseData.token = process.env.LOCALHOST_INSTANCE === 'true' ? ses.username : await generateToken(ses.username)
+    responseData.token = process.env.STANDALONE === 'true' ? ses.username : await generateToken(ses.username)
   }
 
   res.setHeader('content-type', 'text/xml')
@@ -422,6 +427,77 @@ app.get('/fairies/api/internal/retrieveAccount', async (req, res) => {
   return res.status(404).send({ message: `Could not find account from username ${req.query.userName}` })
 })
 
+async function fetchDisplayName (fairy) {
+  const accountId = fairy.accountId
+  const fallback = `Guest${accountId}`
+
+  try {
+    if (process.env.STANDALONE !== 'true') {
+      const ownerUsername = fairy.ownerAccount || await db.getUserNameFromAccountId(accountId)
+      const accData = ownerUsername ? await db.retrieveAccountData(ownerUsername) : null
+      if (accData && Number(accData.dnameApproved) === 1 && accData.dname) {
+        return accData.dname
+      }
+    } else {
+      const account = await db.retrieveAccountFromIdentifier(accountId)
+      if (account && Number(account.dnameApproved) === 1 && account.dname) {
+        return account.dname
+      }
+    }
+  } catch (err) {
+    console.warn(`Failed to resolve display name for ${accountId}:`, err.message)
+  }
+
+  return fallback
+}
+
+async function fetchDisplayNames (fairies) {
+  const names = new Map()
+  if (!fairies.length) {
+    return names
+  }
+
+  try {
+    if (process.env.STANDALONE !== 'true') {
+      const usernames = [...new Set(
+        fairies.map(f => (f.ownerAccount || '').trim().toLowerCase()).filter(Boolean)
+      )]
+      const accounts = await db.retrieveAccountsData(usernames)
+      for (const fairy of fairies) {
+        const accData = accounts[(fairy.ownerAccount || '').trim().toLowerCase()]
+        names.set(
+          fairy._id,
+          (accData && Number(accData.dnameApproved) === 1 && accData.dname)
+            ? accData.dname
+            : `Guest${fairy.accountId}`
+        )
+      }
+    } else {
+      const accountIds = [...new Set(fairies.map(f => f.accountId).filter(id => id != null))]
+      const accounts = await Promise.all(accountIds.map(id => db.retrieveAccountFromIdentifier(id)))
+      const byId = new Map()
+      for (const acc of accounts) {
+        if (acc) {
+          byId.set(acc._id, acc)
+        }
+      }
+      for (const fairy of fairies) {
+        const acc = byId.get(fairy.accountId)
+        names.set(
+          fairy._id,
+          (acc && Number(acc.dnameApproved) === 1 && acc.dname)
+            ? acc.dname
+            : `Guest${fairy.accountId}`
+        )
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to fetch display names:', err.message)
+  }
+
+  return names
+}
+
 // Bulk retrieveFairy: one request per friends panel; POST for URL length.
 app.post('/fairies/api/internal/retrieveFairies', async (req, res) => {
   if (!verifyAuthorization(req.headers.authorization)) {
@@ -443,6 +519,7 @@ app.post('/fairies/api/internal/retrieveFairies', async (req, res) => {
   }
 
   const fairies = await db.retrieveFairySummaries(wanted)
+  const displayNames = await fetchDisplayNames(fairies)
   const requested = new Set(wanted)
   const byIdentifier = {}
 
@@ -451,7 +528,8 @@ app.post('/fairies/api/internal/retrieveFairies', async (req, res) => {
       _id: fairy._id,
       accountId: fairy.accountId,
       name: fairy.name,
-      ownerAccount: fairy.ownerAccount
+      ownerAccount: fairy.ownerAccount,
+      dname: displayNames.get(fairy._id) || `Guest${fairy.accountId}`
     }
 
     if (requested.has(fairy._id)) {
@@ -473,16 +551,14 @@ app.get('/fairies/api/internal/retrieveFairy', async (req, res) => {
 
   res.setHeader('content-type', 'application/json')
   if (req.query.identifier) {
-    res.end(JSON.stringify(
-      await db.retrieveFairy(req.query.identifier))
-    )
+    const fairy = await db.retrieveFairy(req.query.identifier)
+    res.end(JSON.stringify(fairy ? { ...fairy.toObject(), dname: await fetchDisplayName(fairy) } : false))
     return
   }
 
   if (req.query.playToken) {
-    res.end(JSON.stringify(
-      await db.retrieveFairyByOwnerAccount(req.query.playToken))
-    )
+    const fairy = await db.retrieveFairyByOwnerAccount(req.query.playToken)
+    res.end(JSON.stringify(fairy ? { ...fairy.toObject(), dname: await fetchDisplayName(fairy) } : false))
     return
   }
 
@@ -654,7 +730,7 @@ app.post('/dxd/flashAPI/lookupAccount', async (req, res) => {
     const account = await db.retrieveAccountFromIdentifier(userId)
 
     if (account) {
-      const accData = process.env.LOCALHOST_INSTANCE !== 'true'
+      const accData = process.env.STANDALONE !== 'true'
         ? await db.retrieveAccountData(account.username)
         : {}
 
@@ -716,19 +792,15 @@ app.post('/dxd/flashAPI/updateAccount', async (req, res) => {
     const password = req.body.password || req.body.newPassword || ''
 
     if (account && dname) {
-      if (process.env.LOCALHOST_INSTANCE !== 'true') {
-        const result = await db.submitSunriseDName(account.username, dname)
-        success = result.success
-        if (!success) {
-          console.warn(`DName rejected for ${account.username} (${dname}): ${result.code}`)
-        }
-      } else {
-        success = true
+      const result = await db.submitDName(account.username, dname)
+      success = result.success
+      if (!success) {
+        console.warn(`DName rejected for ${account.username} (${dname}): ${result.code}`)
       }
     }
 
     if (account && email) {
-      if (process.env.LOCALHOST_INSTANCE !== 'true') {
+      if (process.env.STANDALONE !== 'true') {
         if (password) {
           const valid = await db.verifyCredentials(account.username, password)
           if (valid) {
@@ -810,10 +882,10 @@ app.post('/fairies/api/SubmitDNameRequest', async (req, res) => {
     errorCode = 'USER_NOT_LOGGED_IN'
   } else if (!dname) {
     errorCode = 'ERROR_MISSING_PARMS'
-  } else if (process.env.LOCALHOST_INSTANCE !== 'true') {
+  } else {
     const account = await db.retrieveAccountFromIdentifier(ses.userId)
     if (account) {
-      const result = await db.submitSunriseDName(account.username, dname)
+      const result = await db.submitDName(account.username, dname)
       success = result.success
       if (!success) {
         console.warn(`DName rejected for ${account.username} (${dname}): ${result.code}`)
@@ -822,8 +894,6 @@ app.post('/fairies/api/SubmitDNameRequest', async (req, res) => {
     } else {
       errorCode = 'BAD_DNAME'
     }
-  } else {
-    success = true
   }
 
   res.setHeader('content-type', 'text/xml')
@@ -881,13 +951,16 @@ app.post('/fairies/api/FairiesProfileRequest', async (req, res) => {
   // LimitedProfile reads the account name from here for fairies we can't see.
   if (fairyData) {
     const ownerUsername = fairyData.ownerAccount || await db.getUserNameFromAccountId(fairyData.accountId)
-    if (process.env.LOCALHOST_INSTANCE !== 'true') {
+    if (process.env.STANDALONE !== 'true') {
       const accData = ownerUsername ? await db.retrieveAccountData(ownerUsername) : null
       responseData.user_name = (accData && Number(accData.dnameApproved) === 1 && accData.dname)
         ? accData.dname
         : `Guest${fairyData.accountId}`
     } else {
-      responseData.user_name = ownerUsername
+      const account = await db.retrieveAccountFromIdentifier(fairyData.accountId)
+      responseData.user_name = (account && Number(account.dnameApproved) === 1 && account.dname)
+        ? account.dname
+        : `Guest${fairyData.accountId}`
     }
   }
 
