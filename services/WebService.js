@@ -734,12 +734,30 @@ app.post('/dxd/flashAPI/lookupAccount', async (req, res) => {
         ? await db.retrieveAccountData(account.username)
         : {}
 
+      const dname = process.env.STANDALONE !== 'true'
+        ? (accData.dname || '')
+        : (account.dname || '')
+      const dnameApprovedCode = process.env.STANDALONE !== 'true'
+        ? (Number(accData.dnameApproved) || 0)
+        : (Number(account.dnameApproved) || 0)
+      const nameApproval = !dname
+        ? 'unknown'
+        : dnameApprovedCode === 1
+          ? 'approved'
+          : dnameApprovedCode === 2
+            ? 'declined'
+            : 'pending'
+
       responseData.results = {
         acceptedTOU: true,
         firstName: accData.FirstName ?? '',
         lastName: accData.LastName ?? '',
         email: accData.Email ?? '',
         username: account.username,
+        displayName: dnameApprovedCode === 1 ? dname : '',
+        pendingDname: dnameApprovedCode === 0 ? dname : '',
+        nameApproval,
+        notified: dnameApprovedCode === 1,
         swid: accData.dislId ?? '',
         age: accData.Age ?? '',
         hoh: accData.Age >= 18,
