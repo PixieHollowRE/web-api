@@ -166,7 +166,8 @@ class Database {
     responseData.banURL = ''
     responseData.results = {
       username,
-      userId: accountId
+      userId: accountId,
+      acceptedTOU: true
     }
 
     res.setHeader('content-type', 'text/xml')
