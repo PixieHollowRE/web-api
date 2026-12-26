@@ -279,10 +279,10 @@ app.post('/dxd/flashAPI/createAccount', async (req, res) => {
   const status = await db.createAccount(
     username,
     req.body.password,
-    req.body.email,
-    req.body.firstName,
-    req.body.lastName,
-    req.body.bdayYear,
+    req.body.email || req.body.parentEmail || '',
+    req.body.firstName || '',
+    req.body.lastName || '',
+    req.body.bdayYear || '',
     false,
     true
   )
@@ -445,7 +445,7 @@ async function fetchDisplayName (fairy) {
       }
     }
   } catch (err) {
-    console.warn(`Failed to resolve display name for ${accountId}:`, err.message)
+    console.warn(`Failed to fetch display name for ${accountId}:`, err.message)
   }
 
   return fallback

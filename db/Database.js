@@ -680,12 +680,12 @@ class Database {
     // Put this account in the main Sunrise Games database.
     const data = new URLSearchParams()
 
-    data.append('username', username)
-    data.append('email', email)
-    data.append('password', password)
-    data.append('firstName', firstName)
-    data.append('lastName', lastName)
-    data.append('bdayYear', bdayYear)
+    data.append('username', username ?? '')
+    data.append('email', email ?? '')
+    data.append('password', password ?? '')
+    data.append('firstName', firstName ?? '')
+    data.append('lastName', lastName ?? '')
+    data.append('bdayYear', bdayYear ?? '')
     data.append('secretKey', process.env.API_TOKEN)
 
     const response = await axios.post(`${endpointUrl}/api/internal/Register.php`, data, {
@@ -701,8 +701,8 @@ class Database {
   async updateSunriseEmail(username, email) {
     const data = new URLSearchParams()
 
-    data.append('username', username)
-    data.append('email', email)
+    data.append('username', username ?? '')
+    data.append('email', email ?? '')
     data.append('secretKey', process.env.API_TOKEN)
 
     const response = await axios.post(`${endpointUrl}/api/internal/UpdateEmail.php`, data, {
