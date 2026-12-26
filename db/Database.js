@@ -683,8 +683,8 @@ class Database {
     data.append('username', username ?? '')
     data.append('email', email ?? '')
     data.append('password', password ?? '')
-    data.append('firstName', firstName ?? '')
-    data.append('lastName', lastName ?? '')
+    data.append('firstName', firstName ?? 'Fairy')
+    data.append('lastName', lastName ?? 'Fairy')
     data.append('bdayYear', bdayYear ?? '')
     data.append('secretKey', process.env.API_TOKEN)
 
