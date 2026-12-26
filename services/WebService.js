@@ -281,7 +281,7 @@ app.post('/dxd/flashAPI/createAccount', async (req, res) => {
     req.body.password,
     req.body.email || req.body.parentEmail || '',
     req.body.firstName || '',
-    req.body.lastName || '',
+    req.body.lastName || 'Fairy',
     req.body.bdayYear || '',
     false,
     true
