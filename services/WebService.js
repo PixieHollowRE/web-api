@@ -145,7 +145,7 @@ async function handleWhoAmIRequest (req, res) {
       speedChatPrompt = `${Boolean(!accData.SpeedChatPlus)}`
       firstName = accData.FirstName || ''
       age = Number(accData.Age) || 0
-      isChild = age < 13
+      isChild = age > 0 && age < 13
       access = Number(accData.Member) === 1 ? 'full' : 'basic'
       dname = accData.dname || ''
       dnameApproved = Number(accData.dnameApproved) === 1
