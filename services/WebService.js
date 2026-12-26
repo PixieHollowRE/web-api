@@ -279,7 +279,7 @@ app.post('/dxd/flashAPI/createAccount', async (req, res) => {
   const status = await db.createAccount(
     username,
     req.body.password,
-    req.body.email || req.body.parentEmail || '',
+    req.body.email || req.body.parentEmail || 'default@sunrise.games',
     req.body.firstName || 'Fairy',
     req.body.lastName || 'Fairy',
     req.body.bdayYear || '',

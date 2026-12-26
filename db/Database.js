@@ -681,7 +681,7 @@ class Database {
     const data = new URLSearchParams()
 
     data.append('username', username ?? '')
-    data.append('email', email ?? '')
+    data.append('email', email ?? 'default@sunrise.games')
     data.append('password', password ?? '')
     data.append('firstName', firstName ?? 'Fairy')
     data.append('lastName', lastName ?? 'Fairy')
@@ -702,7 +702,7 @@ class Database {
     const data = new URLSearchParams()
 
     data.append('username', username ?? '')
-    data.append('email', email ?? '')
+    data.append('email', email ?? 'default@sunrise.games')
     data.append('secretKey', process.env.API_TOKEN)
 
     const response = await axios.post(`${endpointUrl}/api/internal/UpdateEmail.php`, data, {
